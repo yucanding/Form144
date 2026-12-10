@@ -35,6 +35,21 @@ EXCLUDE_KEYWORDS = ["restricted stock", "option", "rsu", "psu", "exercise", "div
                     "disbursement", "stock plan", "reorganization", "10b5-1", "merger", "conversion", "services rendered", "for services",
                     "consulting", "advisory fee", "donation"]
 
+# --- 丢弃原因统计（核查用）---
+# 每次运行结束在日志里打印各道关卡拦了多少条，用于核查是不是某道关卡
+# （尤其是 Yahoo 查不到代码）丢弃了太多。本字典只做计数，不影响推送逻辑。
+DISCARD_STATS = {
+    "10b5-1计划": 0,
+    "取得方式排除词": 0,
+    "市值<1亿": 0,
+    "占比<=0.05%": 0,
+    "Yahoo查不到代码": 0,
+    "代码过长>5": 0,
+    "代码含点": 0,
+    "XML获取失败": 0,
+    "解析异常": 0,
+}
+
 def send_telegram(message, target_id):
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     payload = {
@@ -81,14 +96,20 @@ def check_and_parse(xml_content, display_url, pub_time_raw):
             node = root.find(f".//{{*}}{tag}")
             return node.text if node is not None else ""
 
-        if get_v("planAdoptionDate").strip(): return None
+        if get_v("planAdoptionDate").strip():
+            DISCARD_STATS["10b5-1计划"] += 1
+            return None
         nature = get_v("natureOfAcquisitionTransaction").lower()
-        if any(kw in nature for kw in EXCLUDE_KEYWORDS): return None
+        if any(kw in nature for kw in EXCLUDE_KEYWORDS):
+            DISCARD_STATS["取得方式排除词"] += 1
+            return None
         
         try:
             market_value = float(get_v("aggregateMarketValue") or 0)
         except: market_value = 0
-        if market_value < 100000000: return None
+        if market_value < 20000000:
+            DISCARD_STATS["卖出金额<2000万"] += 1
+            return None
 
         dt = datetime.fromisoformat(pub_time_raw)
         pub_time_fmt = dt.strftime("%Y-%m-%d %H:%M:%S") + " ET"
@@ -96,13 +117,20 @@ def check_and_parse(xml_content, display_url, pub_time_raw):
         shares = float(get_v("noOfUnitsSold") or 0)
         outstanding = float(get_v("noOfUnitsOutstanding") or 0)
         sell_percent = (shares / outstanding * 100) if outstanding > 0 else 0
-        if sell_percent <= 0.08:
+        if sell_percent <= 0.05:
+            DISCARD_STATS["占比<=0.05%"] += 1
             return None
         ticker = get_ticker(issuer)
         # 如果无法获取 Ticker (N/A)，则直接丢弃该条记录
-        if ticker == "N/A" or len(ticker) > 5:
+        if ticker == "N/A":
+            DISCARD_STATS["Yahoo查不到代码"] += 1
+            print(f"⚠️ Yahoo 查不到代码，丢弃: {issuer}", flush=True)
+            return None
+        if len(ticker) > 5:
+            DISCARD_STATS["代码过长>5"] += 1
             return None
         if "." in  ticker:
+            DISCARD_STATS["代码含点"] += 1
             return None
         seller = get_v("nameOfPersonForWhoseAccountTheSecuritiesAreToBeSold") or "未知"
         rel = get_v("relationshipToIssuer") or "未知"
@@ -119,7 +147,9 @@ def check_and_parse(xml_content, display_url, pub_time_raw):
             f"🔗<a href='{display_url}'>点击查看公告</a>"
         )
         return item_msg
-    except: return None
+    except Exception:
+        DISCARD_STATS["解析异常"] += 1
+        return None
 
 def run():
     if os.path.exists(CACHE_FILE):
@@ -148,6 +178,15 @@ def run():
                 if msg_content:
                     hit_messages.append(msg_content)
                 new_ids.append(acc_id)
+            else:
+                DISCARD_STATS["XML获取失败"] += 1
+
+        # --- 核查备注：每次运行结束打印丢弃原因统计 ---
+        # 用于判断是不是某道关卡（尤其是 Yahoo 查不到代码）拦了太多条。
+        # 只打印到 workflow 日志，不发 Telegram。
+        total_new = len(new_ids)
+        stats_line = " | ".join(f"{k}:{v}" for k, v in DISCARD_STATS.items() if v > 0) or "无丢弃"
+        print(f"🔍 核查：本轮新处理 {total_new} 份，推送 {len(hit_messages)} 条；丢弃原因：{stats_line}", flush=True)
 
         # --- 汇总编号逻辑 ---
         if hit_messages:
