@@ -199,7 +199,7 @@ def run():
                 rest = [f"   {line}" for line in lines[1:]]  # 3个空格，和“1. ”对齐
                 numbered_messages.append("\n".join([first] + rest))
 
-            separator = "\n" + "—" * 20 + "\n"
+            separator = "\n\n"
             body = separator.join(numbered_messages)
 
             final_message = f"{header}{body}\n\n#InsiderTrading #Form144"
