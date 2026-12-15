@@ -42,6 +42,7 @@ EXCLUDE_KEYWORDS = ["restricted stock", "option", "rsu", "psu", "exercise", "div
 DISCARD_STATS = {
     "10b5-1计划": 0,
     "取得方式排除词": 0,
+    "卖出金额<2000万": 0,
     "市值<1亿": 0,
     "占比<=0.05%": 0,
     "Yahoo查不到代码": 0,
@@ -122,10 +123,11 @@ def check_and_parse(xml_content, display_url, pub_time_raw):
         _title = get_v("securitiesClassTitle").lower()
         _words = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"eight":8,"ten":10,"twenty":20}
         _m = re.search(r"representing\s+(\d+|" + "|".join(_words) + r")\b", _title)
+        shares_for_percent = shares
         if _m and ("ads" in _title or "adr" in _title or "depositary" in _title):
             _ratio = int(_m.group(1)) if _m.group(1).isdigit() else _words[_m.group(1)]
-            shares *= _ratio
-        sell_percent = (shares / outstanding * 100) if outstanding > 0 else 0
+            shares_for_percent = shares * _ratio
+        sell_percent = (shares_for_percent / outstanding * 100) if outstanding > 0 else 0
         if sell_percent <= 0.05:
             DISCARD_STATS["占比<=0.05%"] += 1
             return None
