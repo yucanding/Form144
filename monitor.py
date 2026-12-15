@@ -61,9 +61,13 @@ def send_telegram(message, target_id):
         "disable_web_page_preview": True 
     }
     try:
-        requests.post(url, json=payload, timeout=15)
+        resp = requests.post(url, json=payload, timeout=15)
+        if resp.status_code == 200 and resp.json().get("ok"):
+            return True
+        print(f"向 {target_id} 发送失败: HTTP {resp.status_code}")
     except Exception as e:
         print(f"向 {target_id} 发送失败: {e}")
+    return False
 
 def get_ticker(company_name):
     try:
@@ -170,7 +174,8 @@ def run():
         seen_ids = set()
 
     current_batch_seen = set()
-    hit_messages = [] 
+    hit_messages = []
+    hit_ids = []
     new_ids = []
 
     try:
@@ -188,7 +193,9 @@ def run():
                 msg_content = check_and_parse(xml_data, display_url, entry.updated)
                 if msg_content:
                     hit_messages.append(msg_content)
-                new_ids.append(acc_id)
+                    hit_ids.append(acc_id)
+                else:
+                    new_ids.append(acc_id)
             else:
                 DISCARD_STATS["XML获取失败"] += 1
 
@@ -216,18 +223,23 @@ def run():
             final_message = f"{header}{body}\n\n#InsiderTrading #Form144"
             
             # 超长处理
+            send_ok = True
             if len(final_message) > 4000:
                 # 若超长，先发标题，再发带编号的明细
                 for cid in CHAT_IDS:
-                    if cid.strip(): send_telegram(header, cid)
+                    if cid.strip(): send_ok = send_telegram(header, cid) and send_ok
                 for i, single_msg in enumerate(numbered_messages, 1):
                     send_text = single_msg + (f"\n\n##InsiderTrading Form144" if i == len(numbered_messages) else "")
                     for cid in CHAT_IDS:
-                        if cid.strip(): send_telegram(send_text, cid)
+                        if cid.strip(): send_ok = send_telegram(send_text, cid) and send_ok
             else:
                 # 正常合并发送
                 for cid in CHAT_IDS:
-                    if cid.strip(): send_telegram(final_message, cid)
+                    if cid.strip(): send_ok = send_telegram(final_message, cid) and send_ok
+            if send_ok:
+                new_ids.extend(hit_ids)
+            else:
+                print("⚠️ 推送失败，命中条目不标记已处理，下轮重试", flush=True)
             
             print(f"📊 本次运行汇总推送了 {len(hit_messages)} 条信号")
 
