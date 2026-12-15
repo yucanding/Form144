@@ -4,6 +4,7 @@ import xml.etree.ElementTree as ET
 from curl_cffi import requests
 from datetime import datetime
 import random
+import re
 import os
 
 # --- 配置区 ---
@@ -30,8 +31,8 @@ EXCLUDE_KEYWORDS = ["restricted stock", "option", "rsu", "psu", "exercise", "div
                     "foundation", "in kind", "pro rata", "convert", "esop", "preferred stock", "preferred shares",
                     "business combination", "private shares", "consummation", "deed", "earnout", "espp", "employee stock purchase",
                     "transaction consideration", "trust", "co-trustee", "situs", "affiliated", "received in",
-                    "distribution", "spac", "private transaction", "founder", "pre-ipo", "ipo", "initial public offering",
-                    "conversion of preference shares", "founder shares", "401", "inheritance", "equity incentive plan", "stock purchase plan",
+                    "distribution", "spac", "private transaction", "pre-ipo", "ipo", "initial public offering",
+                    "conversion of preference shares", "401", "inheritance", "equity incentive plan", "stock purchase plan",
                     "disbursement", "stock plan", "reorganization", "10b5-1", "merger", "conversion", "services rendered", "for services",
                     "consulting", "advisory fee", "donation"]
 
@@ -116,6 +117,14 @@ def check_and_parse(xml_content, display_url, pub_time_raw):
         issuer = get_v("issuerName") or "未知"
         shares = float(get_v("noOfUnitsSold") or 0)
         outstanding = float(get_v("noOfUnitsOutstanding") or 0)
+        # ADS/ADR 单位错配修正：卖出数量常为 ADS 口径、总股本为普通股口径，
+        # 标题如 "ADS EACH REPRESENTING FOUR CLASS A ORDINARY SHARES" 须乘比例
+        _title = get_v("securitiesClassTitle").lower()
+        _words = {"one":1,"two":2,"three":3,"four":4,"five":5,"six":6,"eight":8,"ten":10,"twenty":20}
+        _m = re.search(r"representing\s+(\d+|" + "|".join(_words) + r")\b", _title)
+        if _m and ("ads" in _title or "adr" in _title or "depositary" in _title):
+            _ratio = int(_m.group(1)) if _m.group(1).isdigit() else _words[_m.group(1)]
+            shares *= _ratio
         sell_percent = (shares / outstanding * 100) if outstanding > 0 else 0
         if sell_percent <= 0.05:
             DISCARD_STATS["占比<=0.05%"] += 1
